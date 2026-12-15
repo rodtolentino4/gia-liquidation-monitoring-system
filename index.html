@@ -846,6 +846,7 @@ tbody tr:hover{background:#f3f8fb}
     <div class="field"><label>PROVINCE</label><select id="repProvince" onchange="renderReport()"><option value="ALL">ANY / ALL PROVINCES</option><option value="Cagayan">CAGAYAN</option><option value="Isabela">ISABELA</option><option value="Quirino">QUIRINO</option><option value="Nueva Vizcaya">NUEVA VIZCAYA</option><option value="Batanes">BATANES</option></select></div>
     <div class="field"><label>GIA CATEGORY</label><select id="repCat" onchange="renderReport()"><option value="ALL">ANY / ALL GIA</option><option value="LGU">LGU</option><option value="NGO">NGO</option><option value="NGA">NGA</option></select></div>
     <button class="btn primary" onclick="openReportPrintModal()">✨ GENERATE</button>
+    <button class="btn secondary" onclick="exportReportToExcel()">⬇ EXPORT TO EXCEL</button>
   </div>
   <div id="reportTable"></div>
 </section>
@@ -1028,6 +1029,21 @@ function provinceFromAddress(value){
 function getReportProvince(b){return b.province||provinceFromAddress(b.address||'');}
 function getReportRecords(){const province=repProvince.value||'ALL';return db.beneficiaries.filter(b=>(repCat.value==='ALL'||b.category===repCat.value)&&(province==='ALL'||getReportProvince(b)===province)&&totals(b).unliq>0.009);}
 function renderReport(){const arr=getReportRecords(),province=repProvince.value||'ALL',gia=repCat.value||'ALL';if(!arr.length){reportTable.innerHTML=`<div class="empty">No unliquidated records found for Province: <b>${esc(province==='ALL'?'ALL PROVINCES':province)}</b> and GIA: <b>${esc(gia)}</b>.</div>`;return}reportTable.innerHTML=tableHTML(arr,false)+`<div class="footer-note">Report filter: <b>${esc(province==='ALL'?'ALL PROVINCES':province)}</b> • GIA: <b>${esc(gia)}</b> • Fully liquidated / zero-balance records are excluded.</div>`;}
+function exportReportToExcel(){
+ const arr=getReportRecords();
+ if(!arr.length){alert('No report records available to export for the selected Province and GIA category.');return;}
+ const province=repProvince.value||'ALL',gia=repCat.value||'ALL';
+ const headers=['No.','GIA','Name of GIA','Project Title / Purpose','Date Granted','Check No.','Amount Granted','Liquidated','Unliquidated Amount','Status'];
+ const cell=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+ const rows=arr.map((b,i)=>{const t=totals(b);return [i+1,b.category,b.name,b.projectTitle,fmtDate(b.dateGranted),b.checkNo,num(b.amountGranted),t.liq,t.unliq,status(b)];});
+ const table='<table border="1"><thead><tr>'+headers.map(h=>'<th>'+cell(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map((v,j)=>'<td>'+cell(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+ const html='<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="UTF-8"><title>GIA Liquidation Report</title></head><body><h3>GIA LIQUIDATION MONITORING REPORT</h3><p>Province: '+cell(province==='ALL'?'ALL PROVINCES':province)+' | GIA: '+cell(gia)+'</p>'+table+'</body></html>';
+ const blob=new Blob(['\ufeff',html],{type:'application/vnd.ms-excel;charset=utf-8;'});
+ const url=URL.createObjectURL(blob),a=document.createElement('a');
+ const date=new Date().toISOString().slice(0,10);
+ a.href=url;a.download='GIA_Liquidation_Report_'+gia+'_'+province.replace(/\s+/g,'_')+'_'+date+'.xls';
+ document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 
 
