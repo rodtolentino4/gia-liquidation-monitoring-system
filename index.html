@@ -1254,13 +1254,15 @@ function closeModal(){
 }
 function viewLedger(id){
  const b=db.beneficiaries.find(x=>x.id===id), t=totals(b);
+ // Ledger balance is intentionally allowed to go below zero when liquidation exceeds the grant.
+ const ledgerBalance=num(b.amountGranted)-t.liq;
  modalBox.innerHTML=`<div class="modalhead"><div><h2>Beneficiary Ledger</h2><div class="sub">${esc(b.name)} • ${b.category}</div></div><button class="close" onclick="closeModal()">×</button></div>
  <div class="ledger-head"><b>${esc(b.projectTitle)}</b><br><small>${esc(b.address||'')} • Check/ID: ${esc(b.checkNo||'')} • Date Granted: ${fmtDate(b.dateGranted)}</small>
  ${b.moaFileName?`<br><small>Uploaded file: ${esc(b.moaFileName)}</small>`:''}</div>
- <div class="summary"><div>Amount Granted<b>${peso(b.amountGranted)}</b></div><div>Total Liquidated<b>${peso(t.liq)}</b></div><div>Unliquidated Balance<b>${peso(t.unliq)}</b></div></div>
+ <div class="summary"><div>Amount Granted<b>${peso(b.amountGranted)}</b></div><div>Total Liquidated<b>${peso(t.liq)}</b></div><div>Unliquidated Balance<b>${peso(ledgerBalance)}</b></div></div>
  <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap"><button class="btn primary" onclick="addPayment('${id}')">＋ Post Payment / Liquidation</button>
  <button class="btn secondary" onclick="printLedger('${id}')">🖨 Print Ledger</button>
- ${t.unliq>0.009?`<button class="btn warn" onclick="openDemandSelection('${id}')">✉ Print Demand Letter</button>`:''}
+ ${ledgerBalance>0.009?`<button class="btn warn" onclick="openDemandSelection('${id}')">✉ Print Demand Letter</button>`:''}
  ${b.moaUrl?`<button class="btn secondary moa-view-btn" onclick="window.open('${esc(b.moaUrl)}','_blank','noopener')">▣ View MOA</button>`:`<button class="btn secondary moa-view-btn disabled" disabled title="No Google Drive MOA file is linked yet">▣ View MOA</button>`}</div>
  ${ledgerTable(b)}`;
  modal.classList.add('show');
@@ -1288,13 +1290,10 @@ function ledgerTable(b) {
         </thead>
         <tbody>
           ${b.payments.map((p, i) => {
-            const unliq = Math.max(
-              0,
-              num(b.amountGranted) -
-                (b.payments || [])
-                  .slice(0, i + 1)
-                  .reduce((s, x) => s + num(x.amount), 0)
-            );
+            const unliq = num(b.amountGranted) -
+              (b.payments || [])
+                .slice(0, i + 1)
+                .reduce((s, x) => s + num(x.amount), 0);
 
             // Show Date Granted, Amount Granted, and Due Date only on the first row.
             const dateGrantedCell = i === 0
@@ -1351,14 +1350,14 @@ function addPayment(id){
  modalBox.innerHTML=`<div class="modalhead"><div><h2>Post Liquidation / Payment</h2><div class="sub">Outstanding balance: ${peso(bal)}</div></div><button class="close" onclick="viewLedger('${id}')">×</button></div>
  <div class="formgrid">
  <div class="field"><label>Date *</label><input id="pDate" type="date" value="${new Date().toISOString().slice(0,10)}"></div>
- <div class="field"><label>Amount Liquidated *</label><input id="pAmount" type="number" min="0" max="${bal.toFixed(2)}" step="0.01"></div>
+ <div class="field"><label>Amount Liquidated *</label><input id="pAmount" type="number" min="0.01" step="0.01"></div>
  <div class="field"><label>Reference / OR / DV</label><input id="pRef"></div>
  <div class="field"><label>Remarks</label><input id="pPart"></div></div>
  <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:15px"><button class="btn secondary" onclick="viewLedger('${id}')">Cancel</button><button class="btn primary" onclick="savePayment('${id}')">Post Payment</button></div>`;
 }
 async function savePayment(id){
- const b=db.beneficiaries.find(x=>x.id===id), amount=num(pAmount.value), bal=totals(b).unliq;
- if(!pDate.value||amount<=0||amount>bal+0.009){alert('Enter a valid amount not exceeding the outstanding balance.');return}
+ const b=db.beneficiaries.find(x=>x.id===id), amount=num(pAmount.value);
+ if(!pDate.value||amount<=0){alert('Enter a valid date and an amount greater than zero.');return}
  b.payments=b.payments||[];b.payments.push({id:crypto.randomUUID(),date:pDate.value,amount,reference:pRef.value.trim(),particulars:pPart.value.trim()});
  if(await save(id)) viewLedger(id);
 }
@@ -1370,22 +1369,17 @@ function editPayment(bid,pid){
  const p=(b.payments||[]).find(x=>x.id===pid);
  if(!p) return;
 
- const otherLiquidated=(b.payments||[])
-   .filter(x=>x.id!==pid)
-   .reduce((s,x)=>s+num(x.amount),0);
- const maxAmount=Math.max(0,num(b.amountGranted)-otherLiquidated);
-
  modalBox.innerHTML=`<div class="modalhead">
    <div><h2>Edit Liquidation / Payment</h2><div class="sub">Edit posted liquidation entry</div></div>
    <button class="close" onclick="viewLedger('${bid}')">×</button>
  </div>
  <div class="formgrid">
    <div class="field"><label>Date *</label><input id="editPDate" type="date" value="${esc(p.date||'')}"></div>
-   <div class="field"><label>Amount Liquidated *</label><input id="editPAmount" type="number" min="0" max="${maxAmount.toFixed(2)}" step="0.01" value="${num(p.amount).toFixed(2)}"></div>
+   <div class="field"><label>Amount Liquidated *</label><input id="editPAmount" type="number" min="0.01" step="0.01" value="${num(p.amount).toFixed(2)}"></div>
    <div class="field"><label>Reference / OR / DV</label><input id="editPRef" value="${esc(p.reference||'')}"></div>
    <div class="field"><label>Remarks</label><input id="editPPart" value="${esc(p.particulars||'')}"></div>
  </div>
- <div class="notice">Maximum allowable amount for this entry: <b>${peso(maxAmount)}</b></div>
+ <div class="notice">You may enter an amount higher than the remaining grant balance. The excess will appear as a negative unliquidated balance in the ledger.</div>
  <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:15px">
    <button class="btn secondary" onclick="viewLedger('${bid}')">Cancel</button>
    <button class="btn primary" onclick="saveEditedPayment('${bid}','${pid}')">Save Changes</button>
@@ -1404,13 +1398,8 @@ async function saveEditedPayment(bid,pid){
  const reference=document.getElementById('editPRef').value.trim();
  const particulars=document.getElementById('editPPart').value.trim();
 
- const otherLiquidated=(b.payments||[])
-   .filter(x=>x.id!==pid)
-   .reduce((s,x)=>s+num(x.amount),0);
- const maxAmount=Math.max(0,num(b.amountGranted)-otherLiquidated);
-
- if(!date || amount<=0 || amount>maxAmount+0.009){
-   alert('Enter a valid amount not exceeding the allowable balance for this entry.');
+ if(!date || amount<=0){
+   alert('Enter a valid date and an amount greater than zero.');
    return;
  }
 
@@ -1455,10 +1444,7 @@ function ledgerPrintHTML(b) {
     const remarksCell =
       `${esc(p.particulars || '')}${dueDateCell}`;
 
-    const unliq = Math.max(
-      0,
-      num(b.amountGranted) - running
-    );
+    const unliq = num(b.amountGranted) - running;
 
     rows += `
       <tr>
@@ -1569,7 +1555,7 @@ function ledgerPrintHTML(b) {
               ${printMoney(t.liq)}
             </th>
             <th style="border:1px solid #111;padding:5px">
-              ${printMoney(t.unliq)}
+              ${printMoney(num(b.amountGranted) - t.liq)}
             </th>
             <th style="border:1px solid #111;padding:5px">
               ${b.dueDate ? `Due: ${fmtDate(b.dueDate)}` : ''}
@@ -1684,7 +1670,17 @@ function updateReportAsOfChoice(value){
 }
 
 function reportPrintHTML(arr){
- const totalU=arr.reduce((s,b)=>s+totals(b).unliq,0);
+ // Report-only net total: excess liquidation (negative balance) is deducted
+ // from the positive unliquidated balances for the selected province/GIA.
+ const reportProvince=repProvince.value||'ALL';
+ const reportGia=repCat.value||'ALL';
+ const totalU=db.beneficiaries
+   .filter(b=>(reportGia==='ALL'||b.category===reportGia)&&
+              (reportProvince==='ALL'||getReportProvince(b)===reportProvince))
+   .reduce((sum,b)=>{
+     const totalLiquidated=(b.payments||[]).reduce((paymentSum,p)=>paymentSum+num(p.amount),0);
+     return sum+num(b.amountGranted)-totalLiquidated;
+   },0);
  const asOf=getReportAsOfDate();
  const generated=new Date().toLocaleString('en-PH');
  const reportHeader = repCat.value === 'NGA'
