@@ -1030,13 +1030,34 @@ function getReportProvince(b){return b.province||provinceFromAddress(b.address||
 function getReportRecords(){const province=repProvince.value||'ALL';return db.beneficiaries.filter(b=>(repCat.value==='ALL'||b.category===repCat.value)&&(province==='ALL'||getReportProvince(b)===province)&&totals(b).unliq>0.009);}
 function renderReport(){const arr=getReportRecords(),province=repProvince.value||'ALL',gia=repCat.value||'ALL';if(!arr.length){reportTable.innerHTML=`<div class="empty">No unliquidated records found for Province: <b>${esc(province==='ALL'?'ALL PROVINCES':province)}</b> and GIA: <b>${esc(gia)}</b>.</div>`;return}reportTable.innerHTML=tableHTML(arr,false)+`<div class="footer-note">Report filter: <b>${esc(province==='ALL'?'ALL PROVINCES':province)}</b> • GIA: <b>${esc(gia)}</b> • Fully liquidated / zero-balance records are excluded.</div>`;}
 function exportReportToExcel(){
- const arr=getReportRecords();
- if(!arr.length){alert('No report records available to export for the selected Province and GIA category.');return;}
+ // Export-only calculation: preserve the existing on-screen report and all system calculations.
  const province=repProvince.value||'ALL',gia=repCat.value||'ALL';
+ const arr=db.beneficiaries.filter(b=>(gia==='ALL'||b.category===gia)&&(province==='ALL'||getReportProvince(b)===province)).map(b=>{
+   const liquidated=(b?.payments||[]).reduce((sum,p)=>sum+num(p.amount),0);
+   const unliquidated=num(b?.amountGranted)-liquidated;
+   return {b,liquidated,unliquidated};
+ }).filter(x=>Math.abs(x.unliquidated)>0.009);
+ if(!arr.length){alert('No report records available to export for the selected Province and GIA category.');return;}
  const headers=['No.','GIA','Name of GIA','Project Title / Purpose','Date Granted','Check No.','Amount Granted','Liquidated','Unliquidated Amount','Status'];
  const cell=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
- const rows=arr.map((b,i)=>{const t=totals(b);return [i+1,b.category,b.name,b.projectTitle,fmtDate(b.dateGranted),b.checkNo,num(b.amountGranted),t.liq,t.unliq,status(b)];});
- const table='<table border="1"><thead><tr>'+headers.map(h=>'<th>'+cell(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map((v,j)=>'<td>'+cell(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+ const moneyStyle='mso-number-format:"₱#,##0.00;[Red](₱#,##0.00)";';
+ let totalGranted=0,totalLiquidated=0,totalUnliquidated=0;
+ const rows=arr.map((x,i)=>{
+   const b=x.b,granted=num(b.amountGranted),liq=x.liquidated,unliq=x.unliquidated;
+   totalGranted+=granted;totalLiquidated+=liq;totalUnliquidated+=unliq;
+   const statusText=unliq < -0.009?'EXCESS LIQUIDATION':(unliq > 0.009?'UNLIQUIDATED':'LIQUIDATED');
+   return [i+1,b.category,b.name,b.projectTitle,fmtDate(b.dateGranted),b.checkNo,granted,liq,unliq,statusText];
+ });
+ const bodyRows=rows.map(r=>'<tr>'+r.map((v,j)=>{
+   const numeric=[6,7,8].includes(j);
+   const style=numeric?` style="${moneyStyle}${j===8&&Number(v)<-0.009?'color:#c00000;font-weight:bold;':''}"`:'';
+   return '<td'+style+'>'+cell(v)+'</td>';
+ }).join('')+'</tr>').join('');
+ const totalRow='<tr style="font-weight:bold;background:#eaf0f8;"><td colspan="6">TOTAL</td>'+
+   '<td style="'+moneyStyle+'">'+cell(totalGranted)+'</td>'+
+   '<td style="'+moneyStyle+'">'+cell(totalLiquidated)+'</td>'+
+   '<td style="'+moneyStyle+(totalUnliquidated < -0.009?'color:#c00000;':'')+'">'+cell(totalUnliquidated)+'</td><td></td></tr>';
+ const table='<table border="1"><thead><tr>'+headers.map(h=>'<th>'+cell(h)+'</th>').join('')+'</tr></thead><tbody>'+bodyRows+totalRow+'</tbody></table>';
  const html='<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="UTF-8"><title>GIA Liquidation Report</title></head><body><h3>GIA LIQUIDATION MONITORING REPORT</h3><p>Province: '+cell(province==='ALL'?'ALL PROVINCES':province)+' | GIA: '+cell(gia)+'</p>'+table+'</body></html>';
  const blob=new Blob(['\ufeff',html],{type:'application/vnd.ms-excel;charset=utf-8;'});
  const url=URL.createObjectURL(blob),a=document.createElement('a');
